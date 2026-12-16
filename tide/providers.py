@@ -195,11 +195,14 @@ class Zoom:
     def __init__(self, account, client, secret, user):
         self.account, self.client, self.secret, self.user = account, client, secret, user
 
-    def create(self, job, start, stop, record):
+    def token(self):
         basic = base64.b64encode(f'{self.client}:{self.secret}'.encode()).decode()
-        token = fetch('POST', 'https://zoom.us/oauth/token',
-                      {'Authorization': 'Basic ' + basic},
-                      form={'grant_type': 'account_credentials', 'account_id': self.account})['access_token']
+        return fetch('POST', 'https://zoom.us/oauth/token',
+                     {'Authorization': 'Basic ' + basic},
+                     form={'grant_type': 'account_credentials', 'account_id': self.account})['access_token']
+
+    def create(self, job, start, stop, record):
+        token = self.token()
         e = fetch('POST', 'https://api.zoom.us/v2/users/' + quote(self.user, safe='') + '/meetings',
                   {'Authorization': 'Bearer ' + token}, data={'topic': job['title'], 'type': 2,
                    'start_time': iso(start), 'timezone': 'UTC', 'duration': int((stop - start) / timedelta(minutes=1)),

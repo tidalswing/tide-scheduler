@@ -32,3 +32,25 @@ and never rerun an uncertain operation just to prove it worked.
 **Scope:** The source release is for testing and self-hosting, not a hosted
 service. It does not implement automated meeting attendance, native email
 delivery, self-service cancellations, or parity with another vendor's rules.
+
+## Read-only Outlook and Zoom preflight
+
+In a private shell with the exact provider settings loaded, use:
+
+```sh
+python3 -m tide.preflight --outlook-owner you@example.org --check-zoom
+```
+
+This verifies the returned Outlook calendar owner, reported write access, a
+bounded calendar read without event titles or attendees, and the active Zoom
+host where enabled. Add `--require-teams` to require that Outlook advertise
+Teams; leave it off for a Zoom-only rollout. Zoom user read permission is
+needed to check the host; if that probe fails under your existing scope, do
+not broaden production privileges solely to run it. See [Microsoft's calendar
+object](https://learn.microsoft.com/graph/api/resources/calendar?view=graph-rest-1.0)
+and [Zoom's Users API](https://developers.zoom.us/docs/api/users/).
+
+The probe does not create calendar events, generate meeting links, deliver
+invitations, query Salesforce, or open the scheduler database. It reports
+`production_ready: false` even when the read-only checks pass. Use the real
+owner-controlled pilot above to verify those remaining conditions.
