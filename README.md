@@ -1,6 +1,6 @@
-# Tide Scheduler
+# CLNDR
 
-A small, self-hosted meeting scheduler from Tidal Swing. Give people a booking page and give agents the same workflow through a JSON API. MIT licensed.
+A self-hosted scheduler from Tidal Swing. Connect a calendar once, let people book, and give authorized agents the same workflow. MIT licensed. The existing Tide Scheduler repository URL still works.
 
 - **One availability call** returns open slots and the host-enabled meeting tools. Bookers can choose Zoom, Google Meet, Microsoft Teams, or no video link. Unconfigured tools are not shown.
 - **Fast reads; fresh check on confirmation.** External calendars are queried in parallel; identical read windows can reuse up to 12 seconds of provider data. Local reservations are always read directly. A SQLite transaction claims the slot before a fresh calendar check. It prevents double bookings **through this scheduler**; independent edits in an external calendar do not share that lock.
@@ -18,6 +18,10 @@ python3 -m tide.app
 ```
 
 Open <http://127.0.0.1:8080>. The demo saves local bookings only. It doesn't create links or send invitations. Change the host timezone and meeting duration with `TIDE_ZONE` and `TIDE_DURATION` (default 30 minutes, weekdays, 9 a.m.–5 p.m. in Los Angeles). Data stays in a local SQLite database.
+
+## Standalone or with Quotient
+
+Run CLNDR on your own host with no Quotient account. The optional [Quotient](https://quotient.technology/) harness can use the same [API contract](docs/openapi.yaml) to share approved calendar and CRM connections across tools. That connection is an operator setup, not a hosted service enabled by this repository.
 
 ## Agent workflow
 
@@ -51,6 +55,10 @@ Automatic invites are off unless the host enables them; the booking preview tell
 ## Branded confirmation and reminder drafts on a Mac
 
 The optional [Mac Mail review bridge](docs/mac-mail-journey.md) prepares branded HTML and plain-text `.eml` drafts from confirmed bookings. It never sends automatically. Supply local color tokens from your [Brand Book Starter](https://github.com/tidalswing/brand-book-starter) and use the [Dot + Duet Desktop Pack](https://github.com/tidalswing/dot-duet-desktop-pack) to document the Mac handoff and who approves it. Rescheduling and automatic reminder delivery are not implemented.
+
+## Salesforce and other CRMs
+
+An optional [CRM worker](docs/salesforce-crm.md) syncs confirmed bookings after the booking is finished. Salesforce is the first adapter. The booking page never waits on the CRM.
 
 ## Test
 

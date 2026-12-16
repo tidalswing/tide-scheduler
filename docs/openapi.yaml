@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Tide Scheduler
+  title: CLNDR
   version: 0.1.0
   description: Read public availability; review then confirm with user authorization. Do not retry a new write after ambiguous confirmation.
 servers:

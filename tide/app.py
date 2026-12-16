@@ -35,7 +35,7 @@ class Scheduler:
     def __init__(self, db, zone='America/Los_Angeles', secret=DEMO_SECRET, read_key=DEMO_READ,
                  book_key=DEMO_BOOK, calendars=None, zoom=None, default_calendar=None,
                  public_booking=True, notify=False, open_hour=9, close_hour=17,
-                 duration=30, now=None, cache_seconds=12):
+                 duration=30, now=None, cache_seconds=12, crm_outbox=False):
         if not (0 <= open_hour < close_hour <= 23 and 15 <= duration <= 120 and duration % 5 == 0):
             raise ValueError('Invalid working hours or duration')
         if min(map(len, (secret, read_key, book_key))) < 32 or len({secret, read_key, book_key}) != 3:
@@ -49,6 +49,7 @@ class Scheduler:
             self.default_calendar = next(iter(self.calendars))
         self.open_hour, self.close_hour, self.duration = open_hour, close_hour, duration
         self.now = now or (lambda: datetime.now(UTC))
+        self.crm_outbox = crm_outbox
         self.cache, self.lock, self.cache_seconds = {}, threading.Lock(), max(0, min(20, cache_seconds))
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='calendar-read')
         # Precreate a mode-0600 file without changing an existing file's permissions.
@@ -65,6 +66,11 @@ class Scheduler:
                 zoom_meeting_id TEXT, join_url TEXT, updated TEXT NOT NULL
             )''')
             c.execute('CREATE INDEX IF NOT EXISTS bookings_slots ON bookings(start,end,state)')
+            c.execute("""CREATE TABLE IF NOT EXISTS crm_outbox (
+                booking_id TEXT PRIMARY KEY REFERENCES bookings(id), state TEXT NOT NULL,
+                changed TEXT NOT NULL, destination TEXT
+            )""")
+            c.execute("CREATE INDEX IF NOT EXISTS crm_pending ON crm_outbox(state,changed)")
             c.commit()
 
     def conn(self):
@@ -245,6 +251,9 @@ class Scheduler:
                 c.execute('''UPDATE bookings SET state=COALESCE(?,state), calendar_event_id=COALESCE(?,calendar_event_id),
                            zoom_meeting_id=COALESCE(?,zoom_meeting_id), join_url=COALESCE(?,join_url), updated=? WHERE id=?''',
                           (state, calendar_event_id,zoom_meeting_id,join_url,iso(self.now()),job['id']))
+                if state == 'confirmed' and self.crm_outbox:
+                    c.execute("INSERT OR IGNORE INTO crm_outbox(booking_id,state,changed) VALUES(?,'pending',?)",
+                              (job['id'],iso(self.now())))
 
         # Before an external write, an unavailable calendar can safely release the slot.
         try:
@@ -362,7 +371,8 @@ def from_env():
         default_calendar=get('TIDE_DEFAULT_CALENDAR') or None,
         public_booking=get('TIDE_PUBLIC_BOOKING','0' if live else '1')=='1',
         notify=get('TIDE_SEND_INVITES','0')=='1', open_hour=int(get('TIDE_OPEN_HOUR','9')),
-        close_hour=int(get('TIDE_CLOSE_HOUR','17')),duration=int(get('TIDE_DURATION','30')))
+        close_hour=int(get('TIDE_CLOSE_HOUR','17')),duration=int(get('TIDE_DURATION','30')),
+        crm_outbox=get('TIDE_CRM_OUTBOX','0')=='1')
 
 
 if __name__ == '__main__':
