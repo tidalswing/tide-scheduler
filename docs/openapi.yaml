@@ -1,0 +1,111 @@
+openapi: 3.1.0
+info:
+  title: Tide Scheduler
+  version: 0.1.0
+  description: Read public availability; review then confirm with user authorization. Do not retry a new write after ambiguous confirmation.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /api/availability:
+    get:
+      operationId: findAvailability
+      parameters:
+        - {$ref: '#/components/parameters/Date'}
+        - {$ref: '#/components/parameters/Days'}
+      responses:
+        '200':
+          description: UTC slots, host timezone, enabled meeting tools, and booking availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [timezone, duration_minutes, start_date, days, slots, meeting_tools, public_booking]
+                properties:
+                  timezone: {type: string}
+                  duration_minutes: {type: integer}
+                  start_date: {type: string, format: date}
+                  days: {type: integer}
+                  slots:
+                    type: array
+                    items: {$ref: '#/components/schemas/Slot'}
+                  meeting_tools:
+                    type: object
+                    additionalProperties: {type: string}
+                  public_booking: {type: boolean}
+        '503': {description: Calendar could not be read; do not infer availability.}
+  /api/preview:
+    post:
+      operationId: previewBooking
+      security: [{bearer: []}, {}]
+      description: Read-only proposal. Bearer booking key required unless the host enabled public booking.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [start, title, email, provider]
+              properties:
+                start: {type: string, format: date-time}
+                title: {type: string, maxLength: 100}
+                email: {type: string, format: email}
+                provider: {enum: [none, zoom, meet, teams]}
+                window_start: {type: string, format: date}
+                window_days: {type: integer, minimum: 1, maximum: 14}
+      responses:
+        '200':
+          description: Exact proposal, including id, start, end, title, email, provider, expires, will_invite, and confirmation_token.
+        '401': {description: Booking key required.}
+        '409': {description: Slot is unavailable.}
+  /api/book:
+    post:
+      operationId: confirmBooking
+      security: [{bearer: []}, {}]
+      description: A write. Only after user authorization. Bearer booking key required unless public booking is enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmation_token]
+              properties:
+                confirmation_token: {type: string}
+      responses:
+        '200': {description: Confirmed booking, including the join link when video was selected.}
+        '202': {description: Pending or needs_review, NOT confirmed. Keep the booking ID and look it up. Do not book again.}
+        '409': {description: Slot conflict.}
+        '410': {description: Proposal expired. If a confirmation was attempted, check by booking ID before making another.}
+  /api/bookings/{id}:
+    get:
+      operationId: getBookingDetails
+      security: [{bearer: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: '^[0-9a-f]{32}$'}}
+      responses:
+        '200': {description: Booking state, time, provider, join URL if known, email and provider IDs.}
+        '401': {description: Read or booking key required.}
+        '404': {description: No saved booking with that ID.}
+  /api/calendar:
+    get:
+      operationId: readCalendar
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Date'}
+        - {$ref: '#/components/parameters/Days'}
+      responses:
+        '200': {description: Limited event fields by calendar and a truncated flag per calendar.}
+        '401': {description: Read or booking key required.}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, description: Use the read key for private reads or the booking key for writes.}
+  parameters:
+    Date: {name: date, in: query, description: Host-local first day, schema: {type: string, format: date}}
+    Days: {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 14, default: 7}}
+  schemas:
+    Slot:
+      type: object
+      required: [start, end]
+      properties:
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time}

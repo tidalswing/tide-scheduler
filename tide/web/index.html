@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tide Scheduler | Book a meeting</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><main><header><div class="brand">TIDE SCHEDULER</div><h1>Find a time to meet.</h1>
+<p id="about">Choose an available time and how you'd like to meet.</p></header>
+<section aria-labelledby="slot-heading"><h2 id="slot-heading">Available times</h2>
+<div class="week"><button type="button" id="prev">Previous week</button><button type="button" id="next">Next week</button></div>
+<p id="dates"></p><div id="slots" aria-label="Available times"></div></section>
+<section aria-labelledby="details-heading"><h2 id="details-heading">Meeting details</h2>
+<form id="booking">
+<label for="chosen">Selected time</label><output id="chosen">No time selected</output>
+<label for="email">Your email</label><input id="email" type="email" maxlength="254" required autocomplete="email">
+<label for="title">Meeting title</label><input id="title" maxlength="100" value="Intro meeting" required>
+<label for="tool">Meeting tool</label><select id="tool" required></select>
+<button type="submit" id="review" disabled>Review booking</button></form>
+<div id="confirmation" hidden>
+<h3>Confirm your booking</h3><p id="summary"></p>
+<button type="button" id="confirm">Confirm meeting</button>
+<button type="button" id="back">Edit details</button></div>
+<p id="status" role="status" aria-live="polite"></p>
+<a id="join" hidden rel="noreferrer">Join meeting</a></section>
+<footer>Open-source scheduling for people and their agents.</footer></main></body></html>
