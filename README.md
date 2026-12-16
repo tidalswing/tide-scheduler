@@ -48,6 +48,10 @@ Google and Microsoft can both be connected. Both contribute availability, but ea
 
 Automatic invites are off unless the host enables them; the booking preview tells the booker if an invite will be sent. Production provider behavior and permissions should be verified with organizer-owned test calendars and addresses before enabling public booking.
 
+## Branded confirmation and reminder drafts on a Mac
+
+The optional [Mac Mail review bridge](docs/mac-mail-journey.md) prepares branded HTML and plain-text `.eml` drafts from confirmed bookings. It never sends automatically. Supply local color tokens from your [Brand Book Starter](https://github.com/tidalswing/brand-book-starter) and use the [Dot + Duet Desktop Pack](https://github.com/tidalswing/dot-duet-desktop-pack) to document the Mac handoff and who approves it. Rescheduling and automatic reminder delivery are not implemented.
+
 ## Test
 
 ```sh
