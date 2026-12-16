@@ -15,7 +15,7 @@ python3 -m tide.crm status --db /path/to/clndr.sqlite3
 python3 -m tide.crm sync --db /path/to/clndr.sqlite3 --limit 1
 ```
 
-For a local Mac harness, you can reuse an existing Salesforce CLI sandbox login. Set the same exact `TIDE_SF_INSTANCE` and run `python3 -m tide.crm sync --db /path/to/clndr.sqlite3 --sf-org approved-sandbox --limit 1`. The alias is explicit and the CLI-reported My Domain must match. The worker captures the token in memory; it never prints it or silently uses the default org. A hosted scheduler should use a separate integration identity instead.
+For a local Mac harness, you can reuse an existing Salesforce CLI sandbox login. Set the same exact `TIDE_SF_INSTANCE` and run `python3 -m tide.crm sync --db /path/to/clndr.sqlite3 --sf-org approved-sandbox --limit 1`. The alias is explicit and the CLI-reported My Domain must match. The worker uses the CLI’s authenticated REST transport under the verified identity; it does not extract a token or silently use the default org. A hosted scheduler should use a separate integration identity instead.
 
 The first claim binds this database's outbox to a single exact Salesforce My Domain. Do not repurpose a production DB for another tenant. Default sync limit is 10, capped at 50. CLNDR uses [Salesforce REST upsert by external ID](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-sobject-upsert-patch.html) followed by an exact readback. Confirm the draft's destination, record, and data in the sandbox before enabling a production worker.
 

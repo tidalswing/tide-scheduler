@@ -15,7 +15,7 @@ from .providers import fetch, iso, instant, ProviderError
 
 
 def use_sf_cli(alias, expected_instance, runner=subprocess.run):
-    # Reuse an already-authorized CLI identity without printing/exporting its token.
+    # Resolve and pin the CLI identity; never export its bearer token.
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@+-]{0,179}', alias):
         raise ValueError('Use an explicit Salesforce CLI alias or username')
     try:
@@ -27,7 +27,10 @@ def use_sf_cli(alias, expected_instance, runner=subprocess.run):
         intended=urlsplit(expected_instance)
         if response.get('status')!=0 or local.scheme!='https' or intended.scheme!='https' or local.netloc!=intended.netloc or local.path not in ('','/') or local.query or local.fragment:
             raise ValueError()
-        return result['accessToken']
+        username=result['username']
+        if not isinstance(username,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@+\-]{0,179}',username):
+            raise ValueError()
+        return username
     except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError):
         raise ValueError('Salesforce CLI org could not be verified against the intended My Domain') from None
 
@@ -52,6 +55,39 @@ class Salesforce:
         self.base = f'https://{u.hostname}/services/data/v{version}/sobjects/{self.object_name}/{self.external_id}/'
         self.headers = {'Authorization':'Bearer '+token}
 
+    @classmethod
+    def from_cli(cls, instance, alias, version, runner=subprocess.run):
+        adapter=cls(instance,'cli-transport',version)
+        adapter.cli_identity=use_sf_cli(alias,instance,runner=runner)
+        adapter.cli_origin=instance.rstrip('/')
+        adapter.runner=runner
+        adapter.headers={}
+        return adapter
+
+    def call(self,method,url,data=None):
+        if not hasattr(self,'cli_identity'):
+            return fetch(method,url,self.headers,data=data) if data is not None else fetch(method,url,self.headers)
+        if method not in ('GET','PATCH') or not url.startswith(self.base):
+            raise ProviderError('Refusing unrelated CLI request')
+        path=url.removeprefix(self.cli_origin)
+        cmd=['sf','api','request','rest',path,'--target-org',self.cli_identity,'--method',method,'--json']
+        opts=dict(capture_output=True,text=True,timeout=25,check=True)
+        if data is not None:
+            cmd+=['--header','Content-Type:application/json','--body','-']
+            opts['input']=json.dumps(data)
+        try:
+            proc=self.runner(cmd,**opts)
+            result=json.loads(proc.stdout)
+            body=result['result']['body']
+            code=result['result']['statusCode']
+            if result['status']!=0 or code not in ((200,) if method=='GET' else (201,204)):
+                raise ValueError()
+            if method=='GET' and not isinstance(body,dict):
+                raise ValueError()
+            return body
+        except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError):
+            raise ProviderError('Salesforce CLI request could not be verified') from None
+
     def fields(self, booking):
         # Do not send join links, meeting titles, email bodies or calendar IDs.
         return {'Starts_At__c':booking['start'],'Ends_At__c':booking['end'],'Provider__c':booking['provider']}
@@ -63,13 +99,13 @@ class Salesforce:
 
     def upsert(self, booking):
         expected=self.fields(booking)
-        fetch('PATCH',self.url(booking['id']),self.headers,data=expected)
+        self.call('PATCH',self.url(booking['id']),data=expected)
         return self.verify(booking)
 
     def verify(self, booking):
         expected=self.fields(booking)
         query=urlencode({'fields':','.join([self.external_id,*expected])})
-        remote=fetch('GET',self.url(booking['id'])+'?'+query,self.headers)
+        remote=self.call('GET',self.url(booking['id'])+'?'+query)
         if remote.get(self.external_id)!=booking['id']:
             raise ProviderError('Salesforce booking identity did not match')
         for field, value in expected.items():
@@ -176,11 +212,9 @@ def main():
         else:
             env=os.environ
             host=env.get('TIDE_SF_INSTANCE','')
-            if p.sf_org:
-                # Validate the destination before touching the CLI; placeholder never leaves memory.
-                Salesforce(host,'validation-only',env.get('TIDE_SF_API_VERSION','66.0'))
-            token=use_sf_cli(p.sf_org,host) if p.sf_org else env.get('TIDE_SF_ACCESS_TOKEN','')
-            sf=Salesforce(host,token,env.get('TIDE_SF_API_VERSION','66.0'))
+            version=env.get('TIDE_SF_API_VERSION','66.0')
+            sf=(Salesforce.from_cli(host,p.sf_org,version) if p.sf_org else
+                Salesforce(host,env.get('TIDE_SF_ACCESS_TOKEN',''),version))
             result=run_worker(p.db,sf,p.limit) if p.action=='sync' else reconcile(p.db,sf,p.booking_id or '')
     except (ValueError,OSError,sqlite3.Error,ProviderError):
         a.exit(2,'CRM action could not be verified. No automatic replay. Check scheduler DB, destination and provider permissions.\n')

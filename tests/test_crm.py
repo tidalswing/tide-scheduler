@@ -136,10 +136,32 @@ class CRMTests(unittest.TestCase):
         def run(cmd,**kw):
             self.assertEqual(cmd,['sf','org','display','--target-org','approved-sandbox','--json'])
             self.assertTrue(kw['capture_output'])
-            return SimpleNamespace(stdout=json.dumps({'status':0,'result':{'accessToken':'synthetic-only','instanceUrl':'https://approved.sandbox.my.salesforce.com'}}))
-        self.assertEqual(use_sf_cli('approved-sandbox','https://approved.sandbox.my.salesforce.com',runner=run),'synthetic-only')
+            return SimpleNamespace(stdout=json.dumps({'status':0,'result':{'accessToken':'not shown','username':'clndr@example.test','instanceUrl':'https://approved.sandbox.my.salesforce.com'}}))
+        self.assertEqual(use_sf_cli('approved-sandbox','https://approved.sandbox.my.salesforce.com',runner=run),'clndr@example.test')
         with self.assertRaisesRegex(ValueError,'could not be verified'):
             use_sf_cli('approved-sandbox','https://wrong.my.salesforce.com',runner=run)
+
+    def test_cli_transport_no_token_and_exact_record_readback(self):
+        rec,_=self.book()
+        calls=[]
+        def run(cmd,**kw):
+            calls.append((cmd,kw))
+            if cmd[1]=='org':
+                return SimpleNamespace(stdout=json.dumps({'status':0,'result':{'username':'clndr@example.test',
+                     'instanceUrl':'https://approved.sandbox.my.salesforce.com','accessToken':'not shown'}}))
+            self.assertEqual(cmd[5:7],['--target-org','clndr@example.test'])
+            self.assertTrue(cmd[4].startswith('/services/data/v66.0/sobjects/Tide_Booking__c/Tide_Booking_ID__c/'))
+            if cmd[8]=='PATCH':
+                self.assertNotIn('not shown',' '.join(cmd))
+                self.assertEqual(set(json.loads(kw['input'])),{'Starts_At__c','Ends_At__c','Provider__c'})
+                return SimpleNamespace(stdout=json.dumps({'status':0,'result':{'statusCode':201,'body':{}}}))
+            return SimpleNamespace(stdout=json.dumps({'status':0,'result':{'statusCode':200,'body':{
+                'Tide_Booking_ID__c':rec['id'],'Starts_At__c':rec['start'],'Ends_At__c':rec['end'],'Provider__c':'none'}}}))
+        sf=Salesforce.from_cli('https://approved.sandbox.my.salesforce.com','approved-sandbox','66.0',runner=run)
+        self.assertTrue(sf.upsert(self.app.get_booking(rec['id'])))
+        self.assertEqual(len(calls),3)
+        with self.assertRaises(ProviderError):
+            sf.call('GET','https://approved.sandbox.my.salesforce.com/services/data/v66.0/sobjects/Contact/test')
 
     def test_provider_failure_does_not_consume_rest_of_queue(self):
         for _ in range(3):self.book()
