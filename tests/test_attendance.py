@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -16,7 +17,7 @@ class PrepJob(unittest.TestCase):
         self.folder=Path(tmp.name)/'outbox'
         self.bid='a'*32
         self.now=instant('2026-12-16T14:00:00Z')
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             c.execute('''CREATE TABLE bookings(id,start,end,provider,calendar_event_id,state,join_url,email)''')
             c.execute('INSERT INTO bookings VALUES (?,?,?,?,?,?,?,?)',
                 (self.bid,'2026-12-16T20:00:00Z','2026-12-16T20:30:00Z','zoom','fixture','confirmed',
@@ -41,14 +42,14 @@ class PrepJob(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.stage()
         self.now=instant('2026-12-16T14:00:00Z')
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("UPDATE bookings SET state='canceled'")
         with self.assertRaises(ValueError):
             self.stage()
         self.assertFalse(self.folder.exists())
     def test_changed_start_does_not_silently_overwrite(self):
         self.stage()
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("UPDATE bookings SET start='2026-12-16T19:45:00Z'")
         self.assertEqual(self.stage(),'needs_review')
     def test_reject_shared_folder(self):

@@ -68,3 +68,5 @@ node --check tide/web/app.js # optional JS syntax check
 ```
 
 Tests use synthetic calendar/Zoom responses, including stale availability, an ambiguous upstream write, duplicate requests, and competing confirmations. No live calendar or Zoom credentials are used. This first release is for one host; it does not include round-robin assignment, self-service cancellations, webhooks, or a production service operated by Tidal Swing.
+
+For an optional local harness workflow, see [meeting prep handoff](docs/attendance.md).
