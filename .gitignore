@@ -9,3 +9,6 @@ __pycache__/
 .venv/
 .coverage
 .DS_Store
+
+.sf/
+.sfdx/

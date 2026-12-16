@@ -62,3 +62,14 @@ reschedule migration. Do not put real customer schedules in the repository.
 Set `TIDE_REQUIRE_CALENDAR=microsoft` (or `google`) and the same explicit
 `TIDE_DEFAULT_CALENDAR` on a production host to refuse demo startup if the
 organizer credentials or default provider are missing.
+
+### Selectable meeting lengths
+
+`TIDE_DURATION` remains the default. To offer several lengths under one
+organizer and one availability policy, set `TIDE_DURATIONS=15,30,45,60`
+including the default. The web display only offers configured lengths; API
+clients use `GET /api/availability?duration=60` and include
+`duration_minutes: 60` when previewing. The signed proposal preserves the
+length at confirmation. Bookings of different lengths share the same overlap
+lock. Different per-duration calendars or rules are not imported by this
+feature; check them separately before replacing another scheduler.

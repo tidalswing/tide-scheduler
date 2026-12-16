@@ -12,6 +12,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/Date'}
         - {$ref: '#/components/parameters/Days'}
+        - {name: duration, in: query, description: Enabled duration in minutes, schema: {type: integer}}
       responses:
         '200':
           description: UTC slots, host timezone, enabled meeting tools, and booking availability.
@@ -23,6 +24,7 @@ paths:
                 properties:
                   timezone: {type: string}
                   duration_minutes: {type: integer}
+                  duration_options: {type: array, items: {type: integer}}
                   start_date: {type: string, format: date}
                   days: {type: integer}
                   slots:
@@ -49,6 +51,7 @@ paths:
                 start: {type: string, format: date-time}
                 title: {type: string, maxLength: 100}
                 email: {type: string, format: email}
+                duration_minutes: {type: integer, description: Match the selected availability window duration.}
                 provider: {enum: [none, zoom, meet, teams]}
                 window_start: {type: string, format: date}
                 window_days: {type: integer, minimum: 1, maximum: 14}

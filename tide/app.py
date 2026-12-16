@@ -36,7 +36,7 @@ class Scheduler:
     def __init__(self, db, zone='America/Los_Angeles', secret=DEMO_SECRET, read_key=DEMO_READ,
                  book_key=DEMO_BOOK, calendars=None, zoom=None, default_calendar=None,
                  public_booking=True, notify=False, open_hour=9, close_hour=17,
-                 duration=30, now=None, cache_seconds=12, crm_outbox=False, hours=None):
+                 duration=30, now=None, cache_seconds=12, crm_outbox=False, hours=None, durations=None):
         if not (0 <= open_hour < close_hour <= 23 and 15 <= duration <= 120 and duration % 5 == 0):
             raise ValueError('Invalid working hours or duration')
         if min(map(len, (secret, read_key, book_key))) < 32 or len({secret, read_key, book_key}) != 3:
@@ -49,6 +49,12 @@ class Scheduler:
         if self.calendars and default_calendar is None:
             self.default_calendar = next(iter(self.calendars))
         self.open_hour, self.close_hour, self.duration = open_hour, close_hour, duration
+        options = tuple(durations) if durations is not None else (duration,)
+        if (not 1 <= len(options) <= 12 or duration not in options or
+                any(type(n) is not int or n < 15 or n > 120 or n % 5 for n in options) or
+                len(set(options)) != len(options)):
+            raise ValueError('Invalid allowed meeting durations')
+        self.durations = tuple(sorted(options))
         self.now = now or (lambda: datetime.now(UTC))
         self.crm_outbox = crm_outbox
         self.hours = hours
@@ -133,13 +139,23 @@ class Scheduler:
                 "SELECT start,end FROM bookings WHERE start < ? AND end > ? AND state != 'conflict'",
                 (iso(stop), iso(start)))]
 
-    def slots_for(self, day):
+    def length(self, value):
+        if value is None:
+            return self.duration
+        if isinstance(value,str) and re.fullmatch(r'[0-9]{1,3}',value):
+            value=int(value)
+        if type(value) is not int or value not in self.durations:
+            raise Error(400,'duration_unavailable')
+        return value
+
+    def slots_for(self, day, minutes=None):
         if day >= self.now().astimezone(self.zone).date() + timedelta(days=self.horizon):
             return
         intervals = (self.hours.intervals(day) if self.hours else
                      ((clocktime(self.open_hour),clocktime(self.close_hour)),) if day.weekday()<5 else ())
-        duration = timedelta(minutes=self.duration)
-        step = timedelta(minutes=(self.hours.step if self.hours and self.hours.step else self.duration))
+        minutes = self.length(minutes)
+        duration = timedelta(minutes=minutes)
+        step = timedelta(minutes=(self.hours.step if self.hours and self.hours.step else minutes))
         for opens, closes in intervals:
             a = datetime.combine(day,opens,self.zone)
             end = datetime.combine(day,closes,self.zone)
@@ -154,16 +170,17 @@ class Scheduler:
     def conflict(a, b, busy):
         return any(a < y and x < b for x, y in busy)
 
-    def availability(self, day=None, days=7):
+    def availability(self, day=None, days=7, minutes=None):
+        minutes = self.length(minutes)
         day, days = self.runway(day, days)
         a = datetime.combine(day, clocktime.min, self.zone).astimezone(UTC)
         b = datetime.combine(day + timedelta(days=days), clocktime.min, self.zone).astimezone(UTC)
         busy = self.get_busy(a, b) + self.local_busy(a, b)
         earliest = self.now() + timedelta(minutes=self.notice)
         slots = [{'start': iso(x), 'end': iso(y)} for i in range(days)
-                 for x, y in self.slots_for(day + timedelta(days=i))
+                 for x, y in self.slots_for(day + timedelta(days=i),minutes)
                  if x >= earliest and not self.conflict(x, y, busy)]
-        return {'timezone': self.zone.key, 'duration_minutes': self.duration, 'start_date': day.isoformat(),
+        return {'timezone': self.zone.key, 'duration_minutes': minutes,'duration_options':self.durations, 'start_date': day.isoformat(),
                 'days': days, 'slots': slots, 'meeting_tools': self.choices(), 'public_booking': self.public_booking}
 
     def decode_token(self, token):
@@ -181,7 +198,7 @@ class Scheduler:
         except (KeyError, TypeError, ValueError, UnicodeError, AttributeError):
             raise Error(400, 'bad_confirmation_token') from None
 
-    def slot(self, start):
+    def slot(self, start, minutes=None):
         try:
             a = instant(start)
         except (AttributeError, TypeError, ValueError, OverflowError):
@@ -189,7 +206,7 @@ class Scheduler:
         day = a.astimezone(self.zone).date()
         self.runway(day.isoformat(), 1)
         if a >= self.now() + timedelta(minutes=self.notice):
-            for x, y in self.slots_for(day):
+            for x, y in self.slots_for(day,minutes):
                 if a == x:
                     return x, y
         raise Error(409, 'slot_unavailable')
@@ -202,7 +219,8 @@ class Scheduler:
             raise Error(400, 'invalid_email')
         if not isinstance(provider, str) or provider not in self.choices():
             raise Error(400, 'provider_unavailable')
-        a, b = self.slot(body.get('start'))
+        minutes=self.length(body.get('duration_minutes'))
+        a, b = self.slot(body.get('start'),minutes)
         localday = a.astimezone(self.zone).date()
         # Availability cache is keyed to the same window, so pass its start/days
         # when known (browser and agents receive these with the first response).
@@ -214,7 +232,7 @@ class Scheduler:
         if self.conflict(a, b, self.local_busy(a,b) + self.get_busy(x,y)):
             raise Error(409, 'slot_unavailable')
         job = {'id': secrets.token_hex(16), 'start': iso(a), 'end': iso(b), 'email': email,
-               'title': title.strip(), 'provider': provider,'expires': int(self.now().timestamp())+300}
+               'title': title.strip(), 'provider': provider,'duration_minutes':minutes,'expires': int(self.now().timestamp())+300}
         packed = base64.urlsafe_b64encode(json.dumps(job, separators=(',', ':'), ensure_ascii=True).encode()).decode()
         return {**job, 'confirmation_token': packed+'.'+hmac.new(self.secret, packed.encode(), hashlib.sha256).hexdigest(),
                 'will_invite': bool(self.notify and self.calendar_for(provider))}
@@ -239,7 +257,7 @@ class Scheduler:
         old = self.get_booking(job['id'])
         if old:
             return self.result(old)
-        a, b = self.slot(job['start'])
+        a, b = self.slot(job['start'],job.get('duration_minutes'))
         if job['end'] != iso(b) or job['provider'] not in self.choices():
             raise Error(409, 'proposal_changed')
         calendar = self.calendar_for(job['provider'])
@@ -302,7 +320,7 @@ class Scheduler:
             if path == '/health':
                 return 200, 'application/json', {'ok':True}
             if path == '/api/availability':
-                return 200, 'application/json', self.availability(q('date'),q('days',7))
+                return 200, 'application/json', self.availability(q('date'),q('days',7),q('duration'))
             if path == '/api/calendar':
                 if not self.authorized(env):
                     raise Error(401,'authorization_required')
@@ -387,7 +405,8 @@ def from_env():
         notify=get('TIDE_SEND_INVITES','0')=='1', open_hour=int(get('TIDE_OPEN_HOUR','9')),
         close_hour=int(get('TIDE_CLOSE_HOUR','17')),duration=int(get('TIDE_DURATION','30')),
         crm_outbox=get('TIDE_CRM_OUTBOX','0')=='1',
-        hours=load_hours(get('TIDE_HOURS_FILE')) if get('TIDE_HOURS_FILE') else None)
+        hours=load_hours(get('TIDE_HOURS_FILE')) if get('TIDE_HOURS_FILE') else None,
+        durations=tuple(int(x) for x in get('TIDE_DURATIONS').split(',')) if get('TIDE_DURATIONS') else None)
 
 
 if __name__ == '__main__':

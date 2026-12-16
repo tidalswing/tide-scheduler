@@ -2,6 +2,10 @@
 
 A self-hosted scheduler from Tidal Swing. Connect a calendar once, let people book, and give authorized agents the same workflow. MIT licensed. The existing Tide Scheduler repository URL still works.
 
+**Release candidate:** Self-hosted preview. Try it locally first; live scheduling,
+email delivery, and CRM permissions require your own provider testing. No
+production service is enabled by installing this source.
+
 - **One availability call** returns open slots and the host-enabled meeting tools. Bookers can choose Zoom, Google Meet, Microsoft Teams, or no video link. Unconfigured tools are not shown.
 - **Fast reads; fresh check on confirmation.** External calendars are queried in parallel; identical read windows can reuse up to 12 seconds of provider data. Local reservations are always read directly. A SQLite transaction claims the slot before a fresh calendar check. It prevents double bookings **through this scheduler**; independent edits in an external calendar do not share that lock.
 - **Review before committing.** Preview signs a five-minute proposal without creating an event. Confirm writes only the approved time, invitee, title and meeting tool. Reusing the same proposal does not create a second meeting.
@@ -17,7 +21,8 @@ cd tide-scheduler
 python3 -m tide.app
 ```
 
-Open <http://127.0.0.1:8080>. The demo saves local bookings only. It doesn't create links or send invitations. Change the host timezone and meeting duration with `TIDE_ZONE` and `TIDE_DURATION` (default 30 minutes, weekdays, 9 a.m.–5 p.m. in Los Angeles). Data stays in a local SQLite database.
+Open <http://127.0.0.1:8080>. The demo saves local bookings only. It doesn't create links or send invitations. Change the host timezone and meeting duration with `TIDE_ZONE` and `TIDE_DURATION` (default 30 minutes, weekdays, 9 a.m.–5 p.m. in Los Angeles). Data stays in a local SQLite database. To let guests choose a duration, set
+`TIDE_DURATIONS=15,30,45,60` and keep the default in that list.
 
 ## Standalone or with Quotient
 
@@ -30,7 +35,7 @@ Use the [OpenAPI description](docs/openapi.yaml) or these routes. Works with Dot
 | Step | Route | Result |
 |---|---|---|
 | Find availability | `GET /api/availability?days=7` | Slots in UTC, host timezone, and enabled meeting tools. Optional host-local `date=YYYY-MM-DD`. |
-| Review details | `POST /api/preview` | Submit `start`, `title`, `email`, and `provider`; also send `window_start` and `window_days` from availability to reuse that read. Returns exact proposal and token. |
+| Review details | `POST /api/preview` | Submit `start`, `title`, `email`, and `provider`; send `duration_minutes` plus `window_start` and `window_days` from availability to reuse that read. Returns exact proposal and token. |
 | Finalize | `POST /api/book` | Submit only the proposal's `confirmation_token` after user authorization. Returns the booking ID, status, time, provider and verified join link if available. |
 | Retrieve booking | `GET /api/bookings/{id}` | Read-key or book-key bearer required; returns the booking, attendee and provider IDs. |
 | Read connected calendars | `GET /api/calendar?days=7` | Read-key or book-key bearer required; returns limited event fields, not descriptions or attendee lists. |
