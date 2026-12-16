@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
+from .hours import load_hours
 from .providers import Google, Microsoft, Zoom, ProviderError, instant, iso
 
 UTC = timezone.utc
@@ -35,7 +36,7 @@ class Scheduler:
     def __init__(self, db, zone='America/Los_Angeles', secret=DEMO_SECRET, read_key=DEMO_READ,
                  book_key=DEMO_BOOK, calendars=None, zoom=None, default_calendar=None,
                  public_booking=True, notify=False, open_hour=9, close_hour=17,
-                 duration=30, now=None, cache_seconds=12, crm_outbox=False):
+                 duration=30, now=None, cache_seconds=12, crm_outbox=False, hours=None):
         if not (0 <= open_hour < close_hour <= 23 and 15 <= duration <= 120 and duration % 5 == 0):
             raise ValueError('Invalid working hours or duration')
         if min(map(len, (secret, read_key, book_key))) < 32 or len({secret, read_key, book_key}) != 3:
@@ -50,6 +51,9 @@ class Scheduler:
         self.open_hour, self.close_hour, self.duration = open_hour, close_hour, duration
         self.now = now or (lambda: datetime.now(UTC))
         self.crm_outbox = crm_outbox
+        self.hours = hours
+        self.notice = hours.notice if hours else 5
+        self.horizon = hours.horizon if hours else 90
         self.cache, self.lock, self.cache_seconds = {}, threading.Lock(), max(0, min(20, cache_seconds))
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='calendar-read')
         # Precreate a mode-0600 file without changing an existing file's permissions.
@@ -91,7 +95,8 @@ class Scheduler:
         except (ValueError, TypeError):
             raise Error(400, 'invalid_dates') from None
         today = self.now().astimezone(self.zone).date()
-        if not 1 <= n <= 14 or not today <= d <= today + timedelta(days=90-n):
+        last_start = self.horizon-1 if self.hours else self.horizon-n
+        if not 1 <= n <= 14 or not today <= d <= today + timedelta(days=last_start):
             raise Error(400, 'dates_out_of_range')
         return d, n
 
@@ -129,17 +134,21 @@ class Scheduler:
                 (iso(stop), iso(start)))]
 
     def slots_for(self, day):
-        if day.weekday() > 4:
+        if day >= self.now().astimezone(self.zone).date() + timedelta(days=self.horizon):
             return
-        a = datetime.combine(day, clocktime(self.open_hour), self.zone)
-        end = datetime.combine(day, clocktime(self.close_hour), self.zone)
-        step = timedelta(minutes=self.duration)
-        while a + step <= end:
-            b = a + step
-            # Exclude nonexistent local times and slots crossing a DST offset change.
-            if a == a.astimezone(UTC).astimezone(self.zone) and a.utcoffset() == b.utcoffset():
-                yield a.astimezone(UTC), b.astimezone(UTC)
-            a = b
+        intervals = (self.hours.intervals(day) if self.hours else
+                     ((clocktime(self.open_hour),clocktime(self.close_hour)),) if day.weekday()<5 else ())
+        duration = timedelta(minutes=self.duration)
+        step = timedelta(minutes=(self.hours.step if self.hours and self.hours.step else self.duration))
+        for opens, closes in intervals:
+            a = datetime.combine(day,opens,self.zone)
+            end = datetime.combine(day,closes,self.zone)
+            while a + duration <= end:
+                b = a + duration
+                # Fail closed on nonexistent or ambiguous wall times.
+                if all(t.utcoffset()==t.replace(fold=1).utcoffset() for t in (a,b)) and a.utcoffset()==b.utcoffset():
+                    yield a.astimezone(UTC), b.astimezone(UTC)
+                a += step
 
     @staticmethod
     def conflict(a, b, busy):
@@ -150,7 +159,7 @@ class Scheduler:
         a = datetime.combine(day, clocktime.min, self.zone).astimezone(UTC)
         b = datetime.combine(day + timedelta(days=days), clocktime.min, self.zone).astimezone(UTC)
         busy = self.get_busy(a, b) + self.local_busy(a, b)
-        earliest = self.now() + timedelta(minutes=5)
+        earliest = self.now() + timedelta(minutes=self.notice)
         slots = [{'start': iso(x), 'end': iso(y)} for i in range(days)
                  for x, y in self.slots_for(day + timedelta(days=i))
                  if x >= earliest and not self.conflict(x, y, busy)]
@@ -179,7 +188,7 @@ class Scheduler:
             raise Error(400, 'invalid_slot') from None
         day = a.astimezone(self.zone).date()
         self.runway(day.isoformat(), 1)
-        if a >= self.now() + timedelta(minutes=5):
+        if a >= self.now() + timedelta(minutes=self.notice):
             for x, y in self.slots_for(day):
                 if a == x:
                     return x, y
@@ -363,6 +372,11 @@ def from_env():
     zoom=setup(('ZOOM_ACCOUNT_ID','ZOOM_CLIENT_ID','ZOOM_CLIENT_SECRET','ZOOM_HOST'),Zoom)
     live=bool(google or microsoft or zoom)
     keys=tuple(get(k) for k in ('TIDE_SECRET','TIDE_READ_KEY','TIDE_BOOK_KEY'))
+    required=get('TIDE_REQUIRE_CALENDAR')
+    if required and (required not in {'microsoft','google'} or
+                     not {'microsoft':microsoft,'google':google}[required] or
+                     get('TIDE_DEFAULT_CALENDAR')!=required):
+        raise ValueError('Required production calendar is not configured as the default')
     if (live or any(keys)) and not all(keys):
         raise ValueError('Set all three scheduler keys outside demo mode')
     return Scheduler(get('TIDE_DB','scheduler.sqlite3'),zone=get('TIDE_ZONE','America/Los_Angeles'),
@@ -372,7 +386,8 @@ def from_env():
         public_booking=get('TIDE_PUBLIC_BOOKING','0' if live else '1')=='1',
         notify=get('TIDE_SEND_INVITES','0')=='1', open_hour=int(get('TIDE_OPEN_HOUR','9')),
         close_hour=int(get('TIDE_CLOSE_HOUR','17')),duration=int(get('TIDE_DURATION','30')),
-        crm_outbox=get('TIDE_CRM_OUTBOX','0')=='1')
+        crm_outbox=get('TIDE_CRM_OUTBOX','0')=='1',
+        hours=load_hours(get('TIDE_HOURS_FILE')) if get('TIDE_HOURS_FILE') else None)
 
 
 if __name__ == '__main__':

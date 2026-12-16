@@ -35,3 +35,30 @@ Primary docs: [Zoom server-to-server app](https://developers.zoom.us/docs/intern
 - Availability fails closed if a configured calendar can't be read completely. The cache is process-local and for lookups only. Confirmation rechecks every configured calendar before any provider writes. Outside edits in Google/Outlook can still race with scheduler confirmation.
 - If the API returns `pending`/`needs_review`, keep the slot reserved; verify the booking ID and saved provider IDs against the correct host's calendar and conference administration. Google event IDs are deterministically `tide` plus the booking ID; Microsoft uses the booking ID as `transactionId`. Zoom may have created a meeting even without a returned ID. Never repeat a blind create. This starter does not expose public reconciliation, cancellation or administrative mutation routes. For unresolved reservations, use administrator review with a backup and coordinated downtime before repairing local state.
 - Protect guest contact data, set a retention policy, and avoid exposing read/booking bearer keys to apps that don't need them. Use separate test credentials and calendars before operating live.
+
+### Availability policy (optional)
+Set `TIDE_HOURS_FILE` to the path of a private JSON file. Hours use
+`TIDE_ZONE`; the file is read when the process starts. Leave it unset for
+the default weekday schedule. Example (not an imported schedule):
+
+```json
+{
+  "weekly": {"mon": [["09:00","12:00"],["13:00","16:30"]], "thu": [["10:30","14:00"]]},
+  "overrides": {"2027-01-01": [], "2027-01-02": [["11:00","13:00"]]},
+  "notice_minutes": 120,
+  "horizon_days": 30,
+  "step_minutes": 15
+}
+```
+
+An override replaces that day's weekly hours; an empty list closes the day.
+Use sorted, nonoverlapping local intervals; omit unused days. Horizon includes
+today. Slot increments do not change meeting duration. Invalid rules stop
+startup; ambiguous or nonexistent clock times are not offered. Set separate
+instances only for isolated pilots: this version does not share slot locks
+across databases or implement per-meeting buffers, booking caps, or legacy
+reschedule migration. Do not put real customer schedules in the repository.
+
+Set `TIDE_REQUIRE_CALENDAR=microsoft` (or `google`) and the same explicit
+`TIDE_DEFAULT_CALENDAR` on a production host to refuse demo startup if the
+organizer credentials or default provider are missing.
